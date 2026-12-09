@@ -94,3 +94,31 @@ def test_example_clip(tmp_path):
     assert res.frames_in == 129
     assert res.frames_out == 97
     assert res.fps == 24.0
+
+
+
+@pytest.mark.skipif(not EXAMPLE_CLIP.exists(), reason="example clip not present")
+@pytest.mark.parametrize(("name", "frames_out"), [("car_turn.mp4", 105), ("fox_walk.mp4", 96)])
+def test_real_world_example_clips(tmp_path, name, frames_out):
+    """The two AI-generated clips shown at the top of the README (129 frames each)."""
+    res = process_video(EXAMPLE_CLIP.with_name(name), tmp_path / "out.mp4")
+    assert (res.frames_in, res.frames_out) == (129, frames_out)
+
+
+@pytest.mark.skipif(not EXAMPLE_CLIP.exists(), reason="example clip not present")
+def test_already_clean_example_keeps_all_frames(tmp_path):
+    clip = EXAMPLE_CLIP.with_name("ai_dup_small_mpdecimated.mp4")
+    res = process_video(clip, tmp_path / "out.mp4")
+    assert (res.frames_in, res.frames_out) == (106, 106)
+
+
+@pytest.mark.skipif(not EXAMPLE_CLIP.exists(), reason="example clip not present")
+def test_slow_motion_test_pattern_is_cut_by_default(tmp_path):
+    """Documents the known limitation: near-static footage loses most frames,
+    and the conservative settings from the README keep all of them."""
+    clip = EXAMPLE_CLIP.with_name("testsrc_2s_720p30.mp4")
+    assert process_video(clip, tmp_path / "default.mp4").frames_out < 20
+    safe = process_video(
+        clip, tmp_path / "safe.mp4", DedupOptions(mpdecimate=False, ssim_threshold=0.999)
+    )
+    assert safe.frames_out == safe.frames_in == 60
