@@ -1,0 +1,78 @@
+"""Command-line interface: ``duplikay INPUT [-o OUTPUT] [options]``."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from . import __version__
+from .pipeline import DedupOptions, process_video
+
+
+def build_parser() -> argparse.ArgumentParser:
+    d = DedupOptions()
+    p = argparse.ArgumentParser(
+        prog="duplikay",
+        description="Remove duplicate and frozen frames from a video clip.",
+    )
+    p.add_argument("input", type=Path, help="input video (MP4, MOV, MKV, WebM, ...)")
+    p.add_argument("-o", "--output", type=Path, help="output MP4 (default: <input>_dedup.mp4)")
+    p.add_argument("--hash-threshold", type=int, default=d.hash_threshold,
+                   help=f"max pHash Hamming distance to consider a pair (default {d.hash_threshold})")
+    p.add_argument("--ssim-threshold", type=float, default=d.ssim_threshold,
+                   help=f"min SSIM for a duplicate (default {d.ssim_threshold})")
+    p.add_argument("--history", type=int, default=d.history,
+                   help=f"compare with this many previously kept frames (default {d.history})")
+    p.add_argument("--no-mpdecimate", action="store_true", help="skip ffmpeg's mpdecimate pre-pass")
+    p.add_argument("--crf", type=int, default=d.crf, help=f"x264 CRF of the output (default {d.crf})")
+    p.add_argument("--preset", default=d.preset, help=f"x264 preset (default {d.preset})")
+    p.add_argument("--workdir", type=Path, help="folder for intermediate frames (default: temp dir)")
+    p.add_argument("--keep-workdir", action="store_true", help="keep intermediate frames")
+    p.add_argument("-y", "--overwrite", action="store_true", help="overwrite the output file")
+    p.add_argument("--json", action="store_true", help="print the result as JSON")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    opts = DedupOptions(
+        mpdecimate=not args.no_mpdecimate,
+        hash_threshold=args.hash_threshold,
+        ssim_threshold=args.ssim_threshold,
+        history=args.history,
+        crf=args.crf,
+        preset=args.preset,
+    )
+    try:
+        result = process_video(
+            args.input,
+            args.output,
+            opts,
+            workdir=args.workdir,
+            keep_workdir=args.keep_workdir,
+            overwrite=args.overwrite,
+        )
+    except (OSError, ValueError, RuntimeError) as exc:  # FFmpeg errors are RuntimeErrors
+        print(f"duplikay: error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        print(f"input   {result.input_path}")
+        print(f"output  {result.output_path}")
+        print(f"fps     {result.fps:g}")
+        print(
+            f"frames  {result.frames_in} -> {result.frames_out} "
+            f"({result.frames_removed} removed, {result.reduction_percent:.1f}%)"
+        )
+        print(f"length  {result.duration_in:.2f}s -> {result.duration_out:.2f}s")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

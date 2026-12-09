@@ -1,0 +1,37 @@
+import pytest
+
+from .conftest import requires_ffmpeg
+
+pytest.importorskip("fastapi")
+pytest.importorskip("multipart")
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from duplikay.web import app  # noqa: E402
+
+client = TestClient(app)
+
+
+def test_health():
+    r = client.get("/health")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+
+
+def test_rejects_unknown_type():
+    r = client.post("/dedup", files={"file": ("notes.txt", b"hello", "text/plain")})
+    assert r.status_code == 400
+
+
+@requires_ffmpeg
+def test_dedup_roundtrip(dup_clip):
+    with dup_clip.open("rb") as fh:
+        r = client.post("/dedup", files={"file": ("dup.mp4", fh, "video/mp4")})
+    assert r.status_code == 200
+    assert r.headers["x-frames-in"] == "40" and r.headers["x-frames-out"] == "20"
+    assert r.content[4:8] == b"ftyp"
+
+
+@requires_ffmpeg
+def test_bad_video_returns_422():
+    r = client.post("/dedup", files={"file": ("broken.mp4", b"not a video", "video/mp4")})
+    assert r.status_code == 422

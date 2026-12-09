@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 170" font-family="Helvetica, Arial, sans-serif" font-size="13">
+  <rect width="900" height="170" rx="10" fill="#ffffff"/>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+  </defs>
+  <g fill="#f3f4f6" stroke="#374151" stroke-width="1.2">
+    <rect x="20"  y="45" width="130" height="70" rx="8"/>
+    <rect x="190" y="45" width="150" height="70" rx="8"/>
+    <rect x="370" y="40" width="190" height="80" rx="8"/>
+    <rect x="595" y="45" width="135" height="70" rx="8"/>
+    <rect x="765" y="45" width="120" height="70" rx="8"/>
+  </g>
+  <g fill="#111827" text-anchor="middle">
+    <text x="85"  y="75" font-weight="bold">ffprobe</text>
+    <text x="85"  y="95">fps, frame count</text>
+    <text x="265" y="75" font-weight="bold">decode</text>
+    <text x="265" y="95">ffmpeg + mpdecimate</text>
+    <text x="465" y="66" font-weight="bold">near-duplicate test</text>
+    <text x="465" y="86" font-size="12">pHash distance, then SSIM</text>
+    <text x="465" y="104" font-size="12">vs last N kept frames</text>
+    <text x="662" y="75" font-weight="bold">renumber</text>
+    <text x="662" y="95" font-size="12">gap-free sequence</text>
+    <text x="825" y="75" font-weight="bold">encode</text>
+    <text x="825" y="95" font-size="12">x264, source fps</text>
+  </g>
+  <g stroke="#374151" stroke-width="1.4" marker-end="url(#a)">
+    <line x1="150" y1="80" x2="186" y2="80"/>
+    <line x1="340" y1="80" x2="366" y2="80"/>
+    <line x1="560" y1="80" x2="591" y2="80"/>
+    <line x1="730" y1="80" x2="761" y2="80"/>
+  </g>
+  <text x="450" y="150" text-anchor="middle" fill="#4b5563">Frames are PNG files in a temporary folder; duplicates are deleted before encoding.</text>
+</svg>

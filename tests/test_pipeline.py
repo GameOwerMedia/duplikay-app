@@ -1,0 +1,96 @@
+import json
+from fractions import Fraction
+
+import pytest
+
+from duplikay import DedupOptions, probe, process_video
+from duplikay.cli import main
+
+from .conftest import EXAMPLE_CLIP, requires_ffmpeg
+
+pytestmark = requires_ffmpeg
+
+
+def test_probe(clean_clip):
+    info = probe(clean_clip)
+    assert (info.width, info.height) == (320, 180)
+    assert info.fps == Fraction(24)
+    assert info.frames == 30
+    assert not info.has_audio
+
+
+def test_removes_repeated_frames(dup_clip, tmp_path):
+    out = tmp_path / "out.mp4"
+    res = process_video(dup_clip, out)
+    assert res.frames_in == 40
+    assert res.frames_out == 20
+    info = probe(out)
+    assert info.frames == 20
+    assert info.fps == Fraction(24)
+    assert (info.width, info.height) == (320, 180)
+
+
+def test_keeps_genuine_motion(clean_clip, tmp_path):
+    res = process_video(clean_clip, tmp_path / "out.mp4")
+    assert res.frames_out == res.frames_in == 30
+
+
+def test_without_mpdecimate(dup_clip, tmp_path):
+    res = process_video(dup_clip, tmp_path / "out.mp4", DedupOptions(mpdecimate=False))
+    assert res.frames_after_mpdecimate == 40
+    assert res.frames_out == 20
+
+
+def test_refuses_to_overwrite(dup_clip, tmp_path):
+    out = tmp_path / "out.mp4"
+    out.write_bytes(b"x")
+    with pytest.raises(FileExistsError):
+        process_video(dup_clip, out)
+    assert process_video(dup_clip, out, overwrite=True).frames_out == 20
+
+
+def test_refuses_input_as_output(dup_clip):
+    with pytest.raises(ValueError):
+        process_video(dup_clip, dup_clip, overwrite=True)
+
+
+def test_default_output_name_and_workdir(dup_clip, tmp_path):
+    work = tmp_path / "work"
+    res = process_video(dup_clip, workdir=work, keep_workdir=True)
+    assert res.output_path.endswith("dup_dedup.mp4")
+    assert len(list((work / "frames").glob("k_*.png"))) == 20
+
+
+def test_odd_dimensions(tmp_path):
+    from .conftest import write_clip
+
+    clip = write_clip(tmp_path / "odd.mp4", [0, 0, 1, 1, 2, 2], size=(321, 181))
+    res = process_video(clip, tmp_path / "out.mp4")
+    assert res.frames_out == 3
+
+
+def test_missing_input(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        process_video(tmp_path / "nope.mp4")
+
+
+def test_cli_json(dup_clip, tmp_path, capsys):
+    out = tmp_path / "cli.mp4"
+    assert main([str(dup_clip), "-o", str(out), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["frames_in"] == 40 and data["frames_out"] == 20
+    assert data["reduction_percent"] == 50.0
+
+
+def test_cli_error_exit_code(tmp_path, capsys):
+    assert main([str(tmp_path / "missing.mp4")]) == 1
+    assert "error" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(not EXAMPLE_CLIP.exists(), reason="example clip not present")
+def test_example_clip(tmp_path):
+    """The bundled AI clip repeats every fourth frame: 129 frames -> 97."""
+    res = process_video(EXAMPLE_CLIP, tmp_path / "example_dedup.mp4")
+    assert res.frames_in == 129
+    assert res.frames_out == 97
+    assert res.fps == 24.0

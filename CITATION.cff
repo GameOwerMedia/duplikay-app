@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "DupliKay: removing duplicate frames from generated video"
+authors:
+  - "name": "OverJK"
+version: 0.2.0
+date-released: 2026-12-09
+repository-code: "https://github.com/GameOwerMedia/duplikay-app"
+license: MIT
+keywords:
+  - video
+  - deduplication
+  - ssim
+  - perceptual hash
