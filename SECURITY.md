@@ -4,4 +4,6 @@ DupliKay processes local video files with FFmpeg. Treat untrusted video files wi
 
 The optional HTTP API (`duplikay-web`) has no authentication and listens on localhost only by default. Do not expose it to untrusted networks.
 
-To report a vulnerability, use GitHub's private vulnerability reporting on this repository (Security tab, "Report a vulnerability"). Please do not open a public issue for security problems.
+Questions and bug reports go through GitHub Issues: <https://github.com/GameOwerMedia/duplikay-app/issues>.
+
+To report a vulnerability, open a private GitHub security advisory: <https://github.com/GameOwerMedia/duplikay-app/security/advisories/new>. Please do not open a public issue for security problems.

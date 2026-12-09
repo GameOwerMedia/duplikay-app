@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - **License changed from MIT to Apache-2.0.** `LICENSE` now carries the unmodified Apache-2.0 text, `NOTICE` names the author, and `TRADEMARKS.md` states that the name and the logo are marks of the author (Apache-2.0 section 6 grants no trademark rights). README, CITATION.cff, pyproject.toml and CONTRIBUTING.md (contributions under Apache-2.0, inbound = outbound) follow.
+- Contact goes through GitHub only: questions and bug reports via [GitHub Issues](https://github.com/GameOwerMedia/duplikay-app/issues), security reports via [private security advisories](https://github.com/GameOwerMedia/duplikay-app/security/advisories/new). No email address is listed.
 
 ## [0.2.0] - 2026-12-09
 

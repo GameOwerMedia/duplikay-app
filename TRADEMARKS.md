@@ -16,4 +16,6 @@ The code in this repository is licensed under the [Apache License 2.0](LICENSE).
 
 ## Questions and permission
 
-Contact: see SECURITY.md
+Questions and permission requests: [GitHub Issues](https://github.com/GameOwerMedia/duplikay-app/issues).
+
+Copyright (c) 2026 OverJK

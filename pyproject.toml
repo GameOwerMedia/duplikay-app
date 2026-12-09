@@ -9,6 +9,7 @@ description = "Remove duplicate and frozen frames from generated video clips."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
+# Copyright (c) 2026 OverJK
 keywords = ["video", "ffmpeg", "deduplication", "frames", "ssim", "phash", "ai-video"]
 classifiers = [
   "Programming Language :: Python :: 3",

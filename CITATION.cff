@@ -3,6 +3,7 @@ message: "If you use this software, please cite it as below."
 title: "DupliKay: removing duplicate frames from generated video"
 authors:
   - "name": "OverJK"
+# Copyright (c) 2026 OverJK
 version: 0.2.0
 date-released: 2026-12-09
 repository-code: "https://github.com/GameOwerMedia/duplikay-app"

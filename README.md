@@ -198,5 +198,5 @@ See [`CITATION.cff`](CITATION.cff).
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE) (SPDX identifier Apache-2.0); see [NOTICE](NOTICE). The name "DupliKay" and the logo are trademarks of the author and are not licensed with the code: see [TRADEMARKS.md](TRADEMARKS.md). Questions and bug reports: [GitHub issues](https://github.com/GameOwerMedia/duplikay-app/issues); security reports: see [SECURITY.md](SECURITY.md).
+Licensed under the [Apache License 2.0](LICENSE) (SPDX identifier Apache-2.0); see [NOTICE](NOTICE). The name "DupliKay" and the logo are trademarks of the author and are not licensed with the code: see [TRADEMARKS.md](TRADEMARKS.md). Questions and bug reports: [GitHub issues](https://github.com/GameOwerMedia/duplikay-app/issues); security reports: [private security advisories](https://github.com/GameOwerMedia/duplikay-app/security/advisories/new) (see [SECURITY.md](SECURITY.md)).
 
