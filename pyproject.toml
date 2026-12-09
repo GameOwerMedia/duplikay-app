@@ -8,11 +8,10 @@ version = "0.2.0"
 description = "Remove duplicate and frozen frames from generated video clips."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "Apache-2.0"
 keywords = ["video", "ffmpeg", "deduplication", "frames", "ssim", "phash", "ai-video"]
 classifiers = [
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Topic :: Multimedia :: Video :: Conversion",
 ]

@@ -6,7 +6,7 @@ authors:
 version: 0.2.0
 date-released: 2026-12-09
 repository-code: "https://github.com/GameOwerMedia/duplikay-app"
-license: MIT
+license: Apache-2.0
 keywords:
   - video
   - deduplication

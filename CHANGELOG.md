@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **License changed from MIT to Apache-2.0.** `LICENSE` now carries the unmodified Apache-2.0 text, `NOTICE` names the author, and `TRADEMARKS.md` states that the name and the logo are marks of the author (Apache-2.0 section 6 grants no trademark rights). README, CITATION.cff, pyproject.toml and CONTRIBUTING.md (contributions under Apache-2.0, inbound = outbound) follow.
+
 ## [0.2.0] - 2026-12-09
 
 First public release.

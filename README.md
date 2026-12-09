@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/banner.svg" alt="DupliKay" width="100%"></p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg"></a>
   <a href="https://github.com/GameOwerMedia/duplikay-app/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/GameOwerMedia/duplikay-app/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Python 3.10-3.13" src="https://img.shields.io/badge/python-3.10--3.13-informational">
 </p>
@@ -158,4 +158,4 @@ See [`CITATION.cff`](CITATION.cff).
 
 ## License
 
-[MIT](LICENSE). Questions and bug reports: [GitHub issues](https://github.com/GameOwerMedia/duplikay-app/issues); security reports: see [SECURITY.md](SECURITY.md).
+Licensed under the [Apache License 2.0](LICENSE) (SPDX identifier Apache-2.0); see [NOTICE](NOTICE). The name "DupliKay" and the logo are trademarks of the author and are not licensed with the code: see [TRADEMARKS.md](TRADEMARKS.md). Questions and bug reports: [GitHub issues](https://github.com/GameOwerMedia/duplikay-app/issues); security reports: see [SECURITY.md](SECURITY.md).
