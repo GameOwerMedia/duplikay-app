@@ -7,16 +7,21 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- `--mode remove|interpolate|blend` (also `DedupOptions(mode=...)` and the `mode` query parameter of the HTTP API). `remove` is the default and keeps the previous behaviour. `interpolate` replaces each duplicate with a motion-interpolated frame (ffmpeg `minterpolate`, mi_mode=mci) and `blend` with a cross-fade of its kept neighbours; both keep the input frame count, frame rate and duration exactly. The result reports `mode` and `frames_filled`.
+- `examples/compare-modes-ai_dup_small.mp4`, a 2x2 comparison of the original and the three modes, made by `scripts/make_modes.py`.
 - Two example clips, `car_turn.mp4` and `fox_walk.mp4` (AI-generated, container metadata removed), with side-by-side before/after videos, GIFs and strips of the removed frames (`scripts/make_compare.py`); both are at the top of the README and in the evaluation table.
 - `scripts/check_cuts.py`: measures how much each removed and kept frame differs from its predecessor, to judge cuts without a ground truth.
 
 ### Changed
+- The example clips and preview images were regenerated (re-encoded from the previous files, container metadata removed). Their content and the frame counts DupliKay reports for them are unchanged.
+- The test for the slow-motion test pattern no longer requires that the conservative settings keep all 60 frames exactly; it checks that they keep at least 90% of them and clearly more than the default settings. The decoded frames differ slightly between ffmpeg builds, and on macOS the exact check failed.
+- Timing note in the README no longer names the machine type.
 - **License changed from MIT to Apache-2.0.** `LICENSE` now carries the unmodified Apache-2.0 text, `NOTICE` names the author, and `TRADEMARKS.md` states that the name and the logo are marks of the author (Apache-2.0 section 6 grants no trademark rights). README, CITATION.cff, pyproject.toml and CONTRIBUTING.md (contributions under Apache-2.0, inbound = outbound) follow.
 - Contact goes through GitHub only: questions and bug reports via [GitHub Issues](https://github.com/GameOwerMedia/duplikay-app/issues), security reports via [private security advisories](https://github.com/GameOwerMedia/duplikay-app/security/advisories/new). No email address is listed.
 
 ## [0.2.0] - 2026-12-09
 
-First public release.
+Initial release.
 
 ### Added
 - `duplikay` command and `process_video()` API: decode, remove near-duplicate frames (pHash pre-filter plus SSIM against the last kept frames), re-encode at the source frame rate.

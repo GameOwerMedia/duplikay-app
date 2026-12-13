@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import __version__
+from .fill import FILL_MODES
 from .pipeline import DedupOptions, process_video
 
 
@@ -27,6 +28,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--history", type=int, default=d.history,
                    help=f"compare with this many previously kept frames (default {d.history})")
     p.add_argument("--no-mpdecimate", action="store_true", help="skip ffmpeg's mpdecimate pre-pass")
+    p.add_argument(
+        "--mode", choices=FILL_MODES, default=d.mode,
+        help="remove: drop duplicate frames, the output gets shorter (default); "
+             "interpolate: replace each duplicate with a motion-interpolated frame; "
+             "blend: replace each duplicate with a blend of its kept neighbours. "
+             "interpolate and blend keep the input frame count, frame rate and duration",
+    )
     p.add_argument("--crf", type=int, default=d.crf, help=f"x264 CRF of the output (default {d.crf})")
     p.add_argument("--preset", default=d.preset, help=f"x264 preset (default {d.preset})")
     p.add_argument("--workdir", type=Path, help="folder for intermediate frames (default: temp dir)")
@@ -46,6 +54,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         history=args.history,
         crf=args.crf,
         preset=args.preset,
+        mode=args.mode,
     )
     try:
         result = process_video(
@@ -66,10 +75,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"input   {result.input_path}")
         print(f"output  {result.output_path}")
         print(f"fps     {result.fps:g}")
-        print(
-            f"frames  {result.frames_in} -> {result.frames_out} "
-            f"({result.frames_removed} removed, {result.reduction_percent:.1f}%)"
-        )
+        if result.mode == "remove":
+            print(
+                f"frames  {result.frames_in} -> {result.frames_out} "
+                f"({result.frames_removed} removed, {result.reduction_percent:.1f}%)"
+            )
+        else:
+            print(
+                f"frames  {result.frames_in} -> {result.frames_out} "
+                f"({result.frames_filled} filled by {result.mode})"
+            )
         print(f"length  {result.duration_in:.2f}s -> {result.duration_out:.2f}s")
     return 0
 

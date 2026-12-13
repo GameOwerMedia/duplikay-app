@@ -1,4 +1,4 @@
-"""End-to-end pipeline: decode, drop duplicates, re-encode at the source frame rate."""
+"""End-to-end pipeline: decode, find duplicates, drop or fill them, re-encode at the source frame rate."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .ffmpeg import find_binary, run
+from .fill import FILL_MODES, fill_frames
 from .probe import probe
 from .similarity import find_duplicates, sorted_frames
 
@@ -29,6 +30,11 @@ class DedupOptions:
     """x264 quality of the output (lower is better, 18 is visually lossless)."""
     preset: str = "medium"
     """x264 speed preset."""
+    mode: str = "remove"
+    """What to do with duplicate frames: remove drops them (the output gets
+    shorter); interpolate and blend put a motion-interpolated or blended
+    frame in each removed slot, so the output keeps the input frame count,
+    frame rate and duration."""
 
 
 @dataclass
@@ -41,6 +47,8 @@ class DedupResult:
     frames_out: int
     duration_in: float
     duration_out: float
+    mode: str = "remove"
+    frames_filled: int = 0
 
     @property
     def frames_removed(self) -> int:
@@ -96,9 +104,11 @@ def process_video(
 ) -> DedupResult:
     """Remove duplicate frames from *input_path* and write an H.264 MP4.
 
-    The output keeps the source frame rate and resolution, so it is shorter
-    than the input by exactly the removed frames. Audio is not carried over,
-    because removing frames would put it out of sync.
+    With the default mode="remove" the output keeps the source frame rate
+    and resolution, so it is shorter than the input by exactly the removed
+    frames. With mode="interpolate" or mode="blend" each removed frame
+    is replaced in its slot, so the output has the same frame count, frame rate
+    and duration as the input. Audio is not carried over.
     """
     opts = options or DedupOptions()
     src = Path(input_path).resolve()
@@ -118,7 +128,12 @@ def process_video(
         shutil.rmtree(frames_dir)
     frames_dir.mkdir()
     try:
-        _extract_frames(src, frames_dir, opts.mpdecimate)
+        if opts.mode not in FILL_MODES:
+            raise ValueError(f"mode must be one of {', '.join(FILL_MODES)}")
+        fill = opts.mode != "remove"
+        # Fill modes need every input frame, because each removed frame keeps its slot.
+        # mpdecimate would drop frames before they could be placed, so it is skipped.
+        _extract_frames(src, frames_dir, opts.mpdecimate and not fill)
         frames = sorted_frames(frames_dir, ("f_*.png",))
         if not frames:
             raise RuntimeError(f"No frames could be decoded from {src.name}")
@@ -133,14 +148,20 @@ def process_video(
             )
         )
         kept = [f for f in frames if f not in dropped]
-        for f in dropped:
-            f.unlink()
-        # Renumber kept frames into a gap-free sequence for the image2 demuxer.
-        for i, f in enumerate(kept, start=1):
-            f.rename(frames_dir / f"k_{i:06d}.png")
-
         fps = f"{info.fps.numerator}/{info.fps.denominator}"
-        _encode(frames_dir, "k_%06d.png", fps, out, opts)
+        if fill:
+            out_dir = work / "out"
+            fill_frames(frames, dropped, opts.mode, out_dir, work)
+            _encode(out_dir, "o_%06d.png", fps, out, opts)
+            frames_out = len(list(out_dir.glob("o_*.png")))
+        else:
+            for f in dropped:
+                f.unlink()
+            # Renumber kept frames into a gap-free sequence for the image2 demuxer.
+            for i, f in enumerate(kept, start=1):
+                f.rename(frames_dir / f"k_{i:06d}.png")
+            _encode(frames_dir, "k_%06d.png", fps, out, opts)
+            frames_out = len(kept)
 
         frames_in = info.frames or after_mpdecimate
         return DedupResult(
@@ -149,9 +170,11 @@ def process_video(
             fps=float(info.fps),
             frames_in=frames_in,
             frames_after_mpdecimate=after_mpdecimate,
-            frames_out=len(kept),
+            frames_out=frames_out,
             duration_in=round(info.duration, 3),
-            duration_out=round(len(kept) / float(info.fps), 3),
+            duration_out=round(frames_out / float(info.fps), 3),
+            mode=opts.mode,
+            frames_filled=frames_out - len(kept) if fill else 0,
         )
     finally:
         if not keep_workdir:

@@ -11,14 +11,14 @@ import tempfile
 from pathlib import Path
 
 try:
-    from fastapi import FastAPI, HTTPException, UploadFile
+    from fastapi import FastAPI, HTTPException, Query, UploadFile
     from fastapi.responses import FileResponse
     from starlette.background import BackgroundTask
 except ModuleNotFoundError as exc:  # pragma: no cover
     raise SystemExit('The web API needs extra packages: pip install "duplikay[web]"') from exc
 
 from . import __version__
-from .pipeline import process_video
+from .pipeline import DedupOptions, process_video
 
 ALLOWED_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
 MAX_UPLOAD_MB = int(os.environ.get("DUPLIKAY_MAX_UPLOAD_MB", "500"))
@@ -32,7 +32,10 @@ def health() -> dict:
 
 
 @app.post("/dedup")
-def dedup(file: UploadFile) -> FileResponse:
+def dedup(
+    file: UploadFile,
+    mode: str = Query("remove", pattern="^(remove|interpolate|blend)$"),
+) -> FileResponse:
     """Upload a clip, receive the de-duplicated MP4.
 
     Frame counts are returned in the ``X-Frames-In`` and ``X-Frames-Out`` headers.
@@ -53,7 +56,7 @@ def dedup(file: UploadFile) -> FileResponse:
                 raise HTTPException(status_code=413, detail=f"Upload exceeds {MAX_UPLOAD_MB} MB")
             fh.write(chunk)
     try:
-        result = process_video(src, tmp / "output.mp4")
+        result = process_video(src, tmp / "output.mp4", DedupOptions(mode=mode))
     except Exception as exc:
         shutil.rmtree(tmp, ignore_errors=True)
         raise HTTPException(status_code=422, detail=str(exc)) from exc

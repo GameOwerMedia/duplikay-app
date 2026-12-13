@@ -81,6 +81,17 @@ length  5.38s -> 4.04s
 
 The output is therefore shorter than the input by exactly the number of removed frames. Audio is not copied, because it would no longer be in sync.
 
+### Keeping the length: filling the removed slots
+
+By default DupliKay removes the duplicate frames (mode `remove`). With `--mode interpolate` or `--mode blend` the duplicates are still detected the same way, but each removed frame keeps its slot and is replaced by a new frame built from the nearest kept frame before it and the nearest kept frame after it:
+
+- **interpolate** uses ffmpeg's minterpolate with motion-compensated interpolation (mi_mode=mci). For a gap of *g* removed frames it asks for exactly *g* in-between frames, so the count is exact.
+- **blend** puts a linear cross-fade of the two neighbouring kept frames in each slot (Pillow Image.blend).
+
+In both modes the output has exactly the same number of frames as the input, at the same frame rate, so the duration stays the same. Duplicates after the last kept frame have no later neighbour; their slots repeat the last kept frame. The mpdecimate pre-pass is skipped in these modes, because it would drop frames before their slots could be filled.
+
+The default stays `remove`: it is the behaviour of earlier versions, it never invents pixels, and interpolate is several times slower (it runs motion estimation for every gap). Use `interpolate` or `blend` when the clip must keep its original length, for example to stay in sync with audio or with other clips on a timeline.
+
 <p align="center"><img src="assets/example-ssim.svg" alt="SSIM of each frame of the example clip to the previous frame; the repeated frames are above 0.99 and are dropped" width="100%"></p>
 <p align="center"><em>Figure: SSIM of each frame of <code>examples/ai_dup_small.mp4</code> to its predecessor. Red bars are the frames DupliKay drops with default settings. Regenerate with <code>python scripts/make_figure.py</code>.</em></p>
 
@@ -99,6 +110,7 @@ duplikay INPUT [-o OUTPUT] [options]
 | `--ssim-threshold X` | 0.99 | Min SSIM for a pair to count as duplicate. Higher keeps more frames |
 | `--history N` | 2 | Compare with this many previously kept frames |
 | `--no-mpdecimate` | off | Skip ffmpeg's mpdecimate pre-pass |
+| `--mode MODE` | `remove` | `remove`: drop duplicate frames, the output gets shorter. `interpolate`: replace each duplicate with a motion-interpolated frame. `blend`: replace each duplicate with a blend of its kept neighbours. `interpolate` and `blend` keep the input frame count, frame rate and duration |
 | `--crf N` | 18 | x264 quality (lower is better) |
 | `--preset NAME` | medium | x264 speed preset |
 | `--workdir DIR` | temp dir | Folder for intermediate frames |
@@ -115,6 +127,9 @@ from duplikay import DedupOptions, process_video
 
 result = process_video("clip.mp4", "clip_clean.mp4", DedupOptions(ssim_threshold=0.995))
 print(result.frames_in, result.frames_out, result.reduction_percent)
+
+same_length = process_video("clip.mp4", "clip_filled.mp4", DedupOptions(mode="interpolate"))
+print(same_length.frames_in, same_length.frames_out)
 ```
 
 ### HTTP API (optional)
@@ -125,11 +140,11 @@ duplikay-web            # serves on http://localhost:7860, docs at /docs
 curl -F "file=@clip.mp4" http://localhost:7860/dedup -o clip_dedup.mp4
 ```
 
-`POST /dedup` returns the cleaned MP4 with `X-Frames-In` and `X-Frames-Out` headers; `GET /health` is a liveness probe. The server listens on localhost only unless `DUPLIKAY_HOST` is set, `DUPLIKAY_PORT` changes the port, and uploads are capped at `DUPLIKAY_MAX_UPLOAD_MB` (default 500). It has no authentication; do not expose it to an untrusted network.
+`POST /dedup?mode=interpolate` (or `blend`, or `remove`, the default) selects the mode. `POST /dedup` returns the cleaned MP4 with `X-Frames-In` and `X-Frames-Out` headers; `GET /health` is a liveness probe. The server listens on localhost only unless `DUPLIKAY_HOST` is set, `DUPLIKAY_PORT` changes the port, and uploads are capped at `DUPLIKAY_MAX_UPLOAD_MB` (default 500). It has no authentication; do not expose it to an untrusted network.
 
 ## Evaluation
 
-Every clip in [`examples/`](examples/) was run with the default settings. Reproduce the table with `python scripts/evaluate.py examples/*.mp4` (times are wall-clock on one Windows PC at low process priority, Python 3.11, FFmpeg 8.1; expect different numbers on other hardware).
+Every clip in [`examples/`](examples/) was run with the default settings. Reproduce the table with `python scripts/evaluate.py examples/*.mp4` (times are wall-clock on a single consumer desktop, Python 3.11, FFmpeg 8.1; expect different numbers on other hardware).
 
 | Clip | Size | Frames in | Frames out | Removed | Time | Cut wrongly |
 |---|---|---|---|---|---|---|
@@ -161,11 +176,16 @@ Frame-level SSIM and pHash cannot tell encoder noise on a repeated frame from a 
 
 Not measured: speed on other hardware, results on footage from specific generators other than the clip above, and perceptual quality of the re-encode beyond the CRF setting.
 
+### The three modes side by side
+
+[examples/compare-modes-ai_dup_small.mp4](examples/compare-modes-ai_dup_small.mp4): `ai_dup_small.mp4` as a 2x2 grid. Top left: the original (129 frames). Top right: `remove` (97 frames, ends early and then shows "ended"). Bottom left: `interpolate` (129 frames). Bottom right: `blend` (129 frames). All panels play at 24 fps and show the same moment in time. Made by `python scripts/make_modes.py`.
+
 ## Limitations
 
 - **Very small or low-contrast motion can be removed.** SSIM is a whole-frame score, so a tiny moving object on a static background, or a slowly scrolling smooth gradient, may score above 0.99. The bundled test pattern loses 50 of 60 frames this way. Use `--no-mpdecimate --ssim-threshold 0.999` for such footage, and check the output.
-- **Timing changes.** Removed frames are not replaced, so the clip gets shorter and repeated frames that were intended (a deliberate hold) are removed too.
+- **Timing changes.** In the default `remove` mode, removed frames are not replaced, so the clip gets shorter and repeated frames that were intended (a deliberate hold) are removed too.
 - **No audio** in the output.
+- **Filled frames are estimates.** `interpolate` can produce warping or ghosting around fast motion, thin lines and scene cuts; `blend` shows a double image (cross-fade) wherever the neighbours differ. Neither restores detail that the generator never drew. Filled frames are re-encoded together with the kept ones.
 - **Variable frame rate** sources are rebuilt at their average frame rate.
 - **Disk use:** every frame is stored as PNG during processing (about 3 MB per 1080p frame), so long clips need room in the temp folder (see `--workdir`).
 - The tool reads and writes local files and calls `ffmpeg`; it makes no network requests. The optional HTTP API has no authentication.
