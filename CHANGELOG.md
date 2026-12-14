@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 - `--mode remove|interpolate|blend` (also `DedupOptions(mode=...)` and the `mode` query parameter of the HTTP API). `remove` is the default and keeps the previous behaviour. `interpolate` replaces each duplicate with a motion-interpolated frame (ffmpeg `minterpolate`, mi_mode=mci) and `blend` with a cross-fade of its kept neighbours; both keep the input frame count, frame rate and duration exactly. The result reports `mode` and `frames_filled`.
-- `examples/compare-modes-ai_dup_small.mp4`, a 2x2 comparison of the original and the three modes, made by `scripts/make_modes.py`.
+- `examples/compare-modes-ai_dup_small.mp4`, a 2x2 comparison of the original and the three modes, plus a 0.25x version with frame counters and marked duplicate or synthesized slots (`compare-modes-ai_dup_small-slow.mp4`) and a still strip of one duplicate run with an amplified difference column (`compare-modes-strip.png`), made by `scripts/make_modes.py`.
 - Two example clips, `car_turn.mp4` and `fox_walk.mp4` (AI-generated, container metadata removed), with side-by-side before/after videos, GIFs and strips of the removed frames (`scripts/make_compare.py`); both are at the top of the README and in the evaluation table.
 - `scripts/check_cuts.py`: measures how much each removed and kept frame differs from its predecessor, to judge cuts without a ground truth.
 

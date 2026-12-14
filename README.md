@@ -178,7 +178,13 @@ Not measured: speed on other hardware, results on footage from specific generato
 
 ### The three modes side by side
 
-[examples/compare-modes-ai_dup_small.mp4](examples/compare-modes-ai_dup_small.mp4): `ai_dup_small.mp4` as a 2x2 grid. Top left: the original (129 frames). Top right: `remove` (97 frames, ends early and then shows "ended"). Bottom left: `interpolate` (129 frames). Bottom right: `blend` (129 frames). All panels play at 24 fps and show the same moment in time. Made by `python scripts/make_modes.py`.
+The three modes only differ on the duplicate slots. In this clip every fourth frame is a repeat (32 of 129 frames); the other 97 frames are identical in all modes, so at full speed the filled clips look almost the same as the original and the gain is a smoother rhythm rather than a different picture. The difference is easiest to see slowed down or frame by frame:
+
+- [examples/compare-modes-ai_dup_small.mp4](examples/compare-modes-ai_dup_small.mp4): `ai_dup_small.mp4` as a 2x2 grid at real speed. Top left: the original (129 frames). Top right: `remove` (97 frames, ends early and then shows "ended"). Bottom left: `interpolate` (129 frames). Bottom right: `blend` (129 frames). All panels show the same input frame index at 24 fps.
+- [examples/compare-modes-ai_dup_small-slow.mp4](examples/compare-modes-ai_dup_small-slow.mp4): the same grid at 0.25x speed with a label and a frame counter on each panel. A red border and a "DUPLICATE" tag mark the repeated frames in the original; a green border and a "SYNTHESIZED" tag mark the frames that `interpolate` and `blend` put in those slots.
+- [examples/compare-modes-strip.png](examples/compare-modes-strip.png): a still of one duplicate run (the frame before, the duplicate slot, the frame after), one row per mode, plus a column that shows the slot minus the frame before it, amplified eight times. In the original that column is almost black (the slot repeats the frame before); in `interpolate` and `blend` it lights up where things moved.
+
+All three files are made by `python scripts/make_modes.py` (`--only grid slow strip` builds a subset).
 
 ## Limitations
 
