@@ -99,3 +99,76 @@ def test_example_clip_fill_modes_keep_129_frames(tmp_path, mode):
     assert res.frames_filled == 32
     assert count_frames(out) == 129
 
+
+
+def _mad(a, b) -> float:
+    import numpy as np
+
+    return float(np.abs(np.asarray(a, dtype=np.float32) - np.asarray(b, dtype=np.float32)).mean())
+
+
+@pytest.mark.parametrize("mode", ["interpolate", "blend"])
+def test_synthesized_slot_is_not_a_repeat_of_the_previous_frame(tmp_path, mode):
+    """A filled slot must differ from a plain repeat of the frame before it when there is motion."""
+    from PIL import Image
+
+    from duplikay.fill import fill_frames
+
+    def square(x: int):
+        im = Image.new("RGB", (96, 64), (0, 0, 0))
+        im.paste((255, 255, 255), (x, 20, x + 20, 44))
+        return im
+
+    frames = []
+    for i, x in enumerate((8, 8, 56)):  # frame 1 is the duplicate slot, the square then jumps
+        p = tmp_path / f"f_{i + 1:06d}.png"
+        square(x).save(p)
+        frames.append(p)
+    out = fill_frames(frames, {frames[1]}, mode, tmp_path / "out", tmp_path / "work")
+    assert len(out) == 3
+    with Image.open(out[0]) as first, Image.open(out[1]) as slot, Image.open(out[2]) as last:
+        assert _mad(slot, first) > 1.0, "slot is a plain repeat of the previous frame"
+        assert _mad(slot, last) > 1.0, "slot is a plain repeat of the next frame"
+
+
+@pytest.mark.skipif(not EXAMPLE_CLIP.exists(), reason="example clip not present")
+@pytest.mark.parametrize("mode", ["interpolate", "blend"])
+def test_example_clip_filled_slots_differ_from_the_repeated_frames(tmp_path, mode):
+    """On real footage the duplicate slots must change; elsewhere the output follows the input."""
+    import numpy as np
+    from PIL import Image
+
+    from duplikay.similarity import find_duplicates, sorted_frames
+
+    def decode(src, name):
+        d = tmp_path / name
+        d.mkdir()
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-i", str(src), "-fps_mode", "passthrough",
+             "-vf", "scale=240:135", str(d / "f_%06d.png")],
+            check=True,
+        )
+        return [np.asarray(Image.open(p).convert("RGB"), dtype=np.float32) for p in sorted_frames(d)]
+
+    out = tmp_path / "o.mp4"
+    process_video(EXAMPLE_CLIP, out, DedupOptions(mode=mode))
+    orig, filled = decode(EXAMPLE_CLIP, "orig"), decode(out, "out")
+    full = tmp_path / "full"
+    full.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-nostdin", "-i", str(EXAMPLE_CLIP), "-fps_mode", "passthrough",
+         str(full / "f_%06d.png")],
+        check=True,
+    )
+    opts = DedupOptions()
+    frames = sorted_frames(full)
+    dropped = set(find_duplicates(frames, hash_threshold=opts.hash_threshold,
+                                  ssim_threshold=opts.ssim_threshold, history=opts.history))
+    dups = [i for i, f in enumerate(frames) if f in dropped]
+    assert len(dups) == 32
+    for i in dups:
+        assert _mad(orig[i], orig[i - 1]) < 2.0  # in the input the slot repeats the previous frame
+        assert _mad(filled[i], filled[i - 1]) > 2.5  # in the output it moves on
+    # away from the slots the output is the input, up to re-encoding noise
+    others = [i for i in range(len(orig)) if i not in set(dups)]
+    assert max(_mad(filled[i], orig[i]) for i in others) < 3.0

@@ -133,5 +133,4 @@ def fill_frames(
             images = _interpolate(prev, nxt, count, work)
         for k, img in enumerate(images):
             put(img, start + k + 1)
-    return written
-
+    return sorted(out_dir.glob("o_*.png"))
