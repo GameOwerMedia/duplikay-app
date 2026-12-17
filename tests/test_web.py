@@ -1,4 +1,3 @@
-
 import pytest
 
 from .conftest import requires_ffmpeg
@@ -30,6 +29,28 @@ def test_dedup_roundtrip(dup_clip):
     assert r.status_code == 200
     assert r.headers["x-frames-in"] == "40" and r.headers["x-frames-out"] == "20"
     assert r.content[4:8] == b"ftyp"
+
+
+@requires_ffmpeg
+def test_dedup_retime_and_fallback(dup_clip, clean_clip):
+    with dup_clip.open("rb") as fh:
+        r = client.post("/dedup?mode=retime", files={"file": ("dup.mp4", fh, "video/mp4")})
+    assert r.status_code == 200
+    assert r.headers["x-frames-in"] == "40" and r.headers["x-frames-out"] == "40"
+    assert r.headers["x-mode"] == "retime"
+    assert r.headers["x-effective-mode"] == "retime"
+    assert r.headers["x-retimed"] == "true"
+    assert "x-fallback-reason" not in r.headers
+    assert r.content[4:8] == b"ftyp"
+
+    with clean_clip.open("rb") as fh:
+        r2 = client.post("/dedup?mode=retime", files={"file": ("clean.mp4", fh, "video/mp4")})
+    assert r2.status_code == 200
+    assert r2.headers["x-frames-in"] == "30" and r2.headers["x-frames-out"] == "30"
+    assert r2.headers["x-mode"] == "retime"
+    assert r2.headers["x-effective-mode"] == "interpolate"
+    assert r2.headers["x-retimed"] == "false"
+    assert "x-fallback-reason" in r2.headers
 
 
 @requires_ffmpeg

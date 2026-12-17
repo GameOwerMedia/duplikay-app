@@ -13,14 +13,18 @@ import tempfile
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .ffmpeg import find_binary, run
-from .pipeline import DedupOptions
 from .probe import probe
 from .similarity import scan_frames, sorted_frames
 
+if TYPE_CHECKING:
+    from .pipeline import DedupOptions
+
 MAX_PERIOD = 64
 MIN_CONFIDENCE = 0.6
+RETIME_MIN_CONFIDENCE = 0.8
 
 
 @dataclass
@@ -117,7 +121,12 @@ def analyze(
     Uses the duplicate thresholds and the cut threshold of *options*; the mode, the
     mpdecimate switch and the encoder settings are ignored.
     """
-    opts = options or DedupOptions()
+    if options is None:
+        from .pipeline import DedupOptions
+
+        opts = DedupOptions()
+    else:
+        opts = options
     src = Path(input_path).resolve()
     info = probe(src)
     own_tmp = workdir is None

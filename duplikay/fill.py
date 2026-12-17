@@ -1,34 +1,37 @@
-"""Filling the slots of removed duplicate frames so the output keeps the input length.
+"""Filling or retiming removed duplicate frames so the output keeps the input length.
 
-Two fill methods are provided:
+Three length-preserving methods are provided:
 
-* blend: the slot is a linear cross-fade of the nearest kept frame before it and
-  the nearest kept frame after it (Pillow Image.blend).
+* blend: each removed slot is a linear cross-fade of the nearest kept frame before
+  it and the nearest kept frame after it (Pillow Image.blend).
 * interpolate: motion-compensated interpolation (ffmpeg minterpolate with
-  mi_mode=mci) between those two kept frames.
+  mi_mode=mci) gap by gap between those two kept frames.
+* retime: removes duplicates within each scene and redistributes the kept frames
+  evenly across that scene's original frame count using ffmpeg minterpolate
+  (mi_mode=mci), smoothing out a periodic stutter cadence.
 
-Both work gap by gap: for a run of g removed frames between two kept frames, exactly
-g replacement frames are produced, so the output has exactly as many frames as the
-input. Removed frames after the last kept frame have no later neighbour and repeat the
+All three produce exactly as many frames as the input. In blend and interpolate,
+removed frames after the last kept frame have no later neighbour and repeat the
 last kept frame.
 
-Scene cuts: when the kept frames on both sides of a gap belong to different scenes
-(there is a hard cut between them), nothing is interpolated or blended across the cut.
-Each slot repeats the nearest real frame of its own scene instead, so two shots are
-never mixed into one picture.
+Scene cuts: in blend and interpolate, gaps that span a hard cut are never mixed;
+each slot repeats the nearest real frame of its own scene. In retime, each scene
+between hard cuts is retimed as its own segment, so frames are never interpolated
+across a cut boundary.
 """
 
 from __future__ import annotations
 
 import shutil
 from collections.abc import Iterable
+from fractions import Fraction
 from pathlib import Path
 
 from PIL import Image
 
 from .ffmpeg import FFmpegError, find_binary, run
 
-FILL_MODES = ("remove", "interpolate", "blend")
+FILL_MODES = ("remove", "interpolate", "blend", "retime")
 
 
 def _gaps(keep: list[bool]) -> list[tuple[int, int]]:
@@ -46,6 +49,13 @@ def _gaps(keep: list[bool]) -> list[tuple[int, int]]:
         gaps.append((i, j))
         i = j
     return gaps
+
+
+def _scene_ranges(n: int, cuts: Iterable[int]) -> list[tuple[int, int]]:
+    """Return half-open (start, end) index ranges for each scene in a clip of *n* frames."""
+    boundaries = sorted({c for c in cuts if 0 < c < n})
+    points = [0, *boundaries, n]
+    return [(points[i], points[i + 1]) for i in range(len(points) - 1)]
 
 
 def scene_ids(n: int, cuts: Iterable[int]) -> list[int]:
@@ -118,6 +128,88 @@ def _interpolate(prev: Path, nxt: Path, count: int, work: Path) -> list[Image.Im
     return images
 
 
+def _retime_segment(kept: list[Path], target_count: int, work: Path) -> list[Path]:
+    """Redistribute *kept* frames evenly across *target_count* frames with minterpolate."""
+    k = len(kept)
+    if k == 0 or target_count <= 0:
+        return []
+    if k == target_count:
+        return list(kept)
+    if k == 1:
+        return [kept[0]] * target_count
+
+    src = work / "retime_src"
+    dst = work / "retime_dst"
+    for d in (src, dst):
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True)
+
+    for idx, p in enumerate(kept, start=1):
+        shutil.copyfile(p, src / f"r_{idx:06d}.png")
+    # Clone the last kept frame so minterpolate has a lookahead frame and emits t = k - 1.
+    shutil.copyfile(kept[-1], src / f"r_{k + 1:06d}.png")
+
+    ratio = Fraction(target_count - 1, k - 1)
+    fps_expr = f"{ratio.numerator}/{ratio.denominator}"
+    run(
+        [
+            find_binary("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+            "-framerate", "1", "-i", str(src / "r_%06d.png"),
+            "-vf",
+            f"minterpolate=fps={fps_expr}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1:scd=none",
+            "-fps_mode", "passthrough",
+            str(dst / "m_%06d.png"),
+        ]
+    )
+    made = sorted(dst.glob("m_*.png"))
+    if len(made) == target_count + 1:
+        made = made[:target_count]
+    elif len(made) == target_count - 1:
+        made.append(kept[-1])
+    elif len(made) != target_count:
+        raise FFmpegError(
+            f"minterpolate produced {len(made)} frames for segment, expected {target_count}; "
+            "use --mode interpolate or --mode blend instead"
+        )
+    return made
+
+
+def retime_frames(
+    frames: list[Path],
+    dropped: set[Path],
+    out_dir: Path,
+    work: Path,
+    cuts: Iterable[int] = (),
+) -> list[Path]:
+    """Write an evenly retimed sequence o_%06d.png into *out_dir*, segmented at scene cuts.
+
+    Each scene between hard cuts keeps its exact original frame count, so frames are
+    never interpolated across a cut boundary and the total frame count is unchanged.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    keep = [f not in dropped for f in frames]
+    out_idx = 1
+    for seg_i, (start, end) in enumerate(_scene_ranges(len(frames), cuts)):
+        target_count = end - start
+        seg_frames = frames[start:end]
+        seg_kept = [frames[i] for i in range(start, end) if keep[i]]
+        seg_work = work / f"retime_seg_{seg_i:04d}"
+        try:
+            if not seg_kept or len(seg_kept) == target_count:
+                produced = seg_frames
+            elif len(seg_kept) == 1:
+                produced = [seg_kept[0]] * target_count
+            else:
+                produced = _retime_segment(seg_kept, target_count, seg_work)
+            for src_path in produced:
+                shutil.copyfile(src_path, out_dir / f"o_{out_idx:06d}.png")
+                out_idx += 1
+        finally:
+            shutil.rmtree(seg_work, ignore_errors=True)
+    return sorted(out_dir.glob("o_*.png"))
+
+
 def fill_frames(
     frames: list[Path],
     dropped: set[Path],
@@ -133,6 +225,8 @@ def fill_frames(
     """
     if mode not in FILL_MODES:
         raise ValueError(f"mode must be one of {', '.join(FILL_MODES)}")
+    if mode == "retime":
+        return retime_frames(frames, dropped, out_dir, work, cuts=cuts)
     out_dir.mkdir(parents=True, exist_ok=True)
     keep = [f not in dropped for f in frames]
     written: list[Path] = []

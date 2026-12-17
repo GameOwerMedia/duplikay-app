@@ -7,6 +7,7 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .analysis import RETIME_MIN_CONFIDENCE, find_stutter
 from .ffmpeg import FFmpegError, find_binary, run
 from .fill import FILL_MODES, cut_guarded_slots, fill_frames
 from .probe import probe
@@ -33,10 +34,13 @@ class DedupOptions:
     mode: str = "remove"
     """What to do with duplicate frames: remove drops them (the output gets
     shorter); interpolate and blend put a motion-interpolated or blended
-    frame in each removed slot, so the output keeps the input frame count,
-    frame rate and duration."""
+    frame in each removed slot; retime removes duplicates and redistributes
+    the kept frames evenly per scene when a confident periodic stutter
+    pattern (>= 0.8) is detected (falling back to interpolate otherwise).
+    interpolate, blend and retime keep the input frame count, frame rate,
+    duration and audio."""
     scene_cuts: bool = True
-    """Detect hard scene cuts and never interpolate or blend across them."""
+    """Detect hard scene cuts and never interpolate, blend or retime across them."""
     cut_threshold: float = DEFAULT_CUT_THRESHOLD
     """Greyscale histogram distance (0..1) to the previous frame that marks a cut."""
 
@@ -54,12 +58,24 @@ class DedupResult:
     mode: str = "remove"
     frames_filled: int = 0
     scene_cuts: int = 0
-    """Number of hard cuts found (interpolate and blend only)."""
+    """Number of hard cuts found (interpolate, blend and retime)."""
     slots_at_cuts: int = 0
     """Filled slots next to a cut that repeat a real frame instead of mixing two scenes."""
     audio: str = "none"
     """none (no audio in the input), copied, reencoded (copy was not possible in MP4)
     or dropped (remove mode, the output is shorter than the soundtrack)."""
+    effective_mode: str = ""
+    """Mode that actually ran; differs from *mode* when retime falls back to interpolate."""
+    retimed: bool = False
+    """True when retime redistributed the kept frames evenly per scene."""
+    stutter_confidence: float | None = None
+    """Detected periodic stutter confidence (0..1) evaluated for retime, or None."""
+    fallback_reason: str | None = None
+    """Explanation when retime fell back to interpolate; None otherwise."""
+
+    def __post_init__(self) -> None:
+        if not self.effective_mode:
+            self.effective_mode = self.mode
 
     @property
     def frames_removed(self) -> int:
@@ -142,8 +158,10 @@ def process_video(
     With mode="interpolate" or mode="blend" each removed frame is replaced
     in its slot, so the output has the same frame count, frame rate and
     duration as the input, and the input's audio is copied without
-    re-encoding. Slots next to a hard scene cut repeat the nearest real
-    frame of their own scene instead of mixing two shots.
+    re-encoding. With mode="retime", when a confident periodic stutter
+    pattern (>= 0.8) is detected, each scene's kept frames are redistributed
+    evenly across that scene's original frame count; otherwise it falls back
+    explicitly to mode="interpolate".
     """
     opts = options or DedupOptions()
     src = Path(input_path).resolve()
@@ -166,7 +184,7 @@ def process_video(
         if opts.mode not in FILL_MODES:
             raise ValueError(f"mode must be one of {', '.join(FILL_MODES)}")
         fill = opts.mode != "remove"
-        # Fill modes need every input frame, because each removed frame keeps its slot.
+        # Length-preserving modes need every input frame so frame indices and counts match.
         # mpdecimate would drop frames before they could be placed, so it is skipped.
         _extract_frames(src, frames_dir, opts.mpdecimate and not fill)
         frames = sorted_frames(frames_dir, ("f_*.png",))
@@ -186,10 +204,34 @@ def process_video(
         fps = f"{info.fps.numerator}/{info.fps.denominator}"
         audio = "dropped" if info.has_audio else "none"
         guarded: list[int] = []
+        effective_mode = opts.mode
+        retimed = False
+        stutter_confidence: float | None = None
+        fallback_reason: str | None = None
+
+        if opts.mode == "retime":
+            stutter = find_stutter(scan.dropped, len(frames))
+            stutter_confidence = stutter.confidence if stutter is not None else None
+            if not scan.dropped:
+                effective_mode = "interpolate"
+                fallback_reason = "no duplicates detected"
+            elif stutter is None:
+                effective_mode = "interpolate"
+                fallback_reason = "no periodic stutter pattern detected"
+            elif stutter.confidence < RETIME_MIN_CONFIDENCE:
+                effective_mode = "interpolate"
+                fallback_reason = (
+                    f"stutter pattern confidence {stutter.confidence:.2f} "
+                    f"below {RETIME_MIN_CONFIDENCE:.2f}"
+                )
+            else:
+                retimed = True
+
         if fill:
             out_dir = work / "out"
-            fill_frames(frames, dropped, opts.mode, out_dir, work, cuts=scan.cuts)
-            guarded = cut_guarded_slots([f not in dropped for f in frames], scan.cuts)
+            fill_frames(frames, dropped, effective_mode, out_dir, work, cuts=scan.cuts)
+            if effective_mode in ("interpolate", "blend"):
+                guarded = cut_guarded_slots([f not in dropped for f in frames], scan.cuts)
             frames_out = len(list(out_dir.glob("o_*.png")))
             if info.has_audio:
                 video = work / "video.mp4"
@@ -221,6 +263,10 @@ def process_video(
             scene_cuts=len(scan.cuts),
             slots_at_cuts=len(guarded),
             audio=audio,
+            effective_mode=effective_mode,
+            retimed=retimed,
+            stutter_confidence=stutter_confidence,
+            fallback_reason=fallback_reason,
         )
     finally:
         if not keep_workdir:

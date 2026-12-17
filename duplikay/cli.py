@@ -35,14 +35,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode", choices=FILL_MODES, default=d.mode,
         help="remove: drop duplicate frames, the output gets shorter (default); "
              "interpolate: replace each duplicate with a motion-interpolated frame; "
-             "blend: replace each duplicate with a blend of its kept neighbours. "
-             "interpolate and blend keep the input frame count, frame rate, duration and audio",
+             "blend: replace each duplicate with a blend of its kept neighbours; "
+             "retime: when a confident periodic stutter pattern (>= 0.8) is detected, "
+             "redistribute the kept frames evenly per scene (falls back to interpolate otherwise). "
+             "interpolate, blend and retime keep the input frame count, frame rate, duration and audio",
     )
     p.add_argument("--cut-threshold", type=float, default=d.cut_threshold,
                    help="greyscale histogram distance (0..1) to the previous frame that counts "
                         f"as a hard scene cut (default {d.cut_threshold})")
     p.add_argument("--no-scene-cuts", action="store_true",
-                   help="do not detect scene cuts (interpolate and blend may then mix two shots)")
+                   help="do not detect scene cuts (interpolate, blend and retime may then mix two shots)")
     p.add_argument("--analyze-only", action="store_true",
                    help="only report duplicates, a periodic stutter pattern and scene cuts; "
                         "no video is written")
@@ -130,11 +132,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"frames  {result.frames_in} -> {result.frames_out} "
                 f"({result.frames_removed} removed, {result.reduction_percent:.1f}%)"
             )
+        elif result.effective_mode == "retime":
+            kept_count = result.frames_out - result.frames_filled
+            conf = (
+                f", stutter confidence {result.stutter_confidence:.2f}"
+                if result.stutter_confidence is not None
+                else ""
+            )
+            print(
+                f"frames  {result.frames_in} -> {result.frames_out} "
+                f"({kept_count} kept, retimed evenly{conf})"
+            )
+            if result.scene_cuts:
+                print(f"cuts    {result.scene_cuts} scene cut(s) (each scene retimed separately)")
         else:
             print(
                 f"frames  {result.frames_in} -> {result.frames_out} "
-                f"({result.frames_filled} filled by {result.mode})"
+                f"({result.frames_filled} filled by {result.effective_mode})"
             )
+            if result.fallback_reason:
+                print(
+                    f"note    {result.mode} fell back to {result.effective_mode} "
+                    f"({result.fallback_reason})"
+                )
             if result.scene_cuts:
                 print(f"cuts    {result.scene_cuts} scene cut(s), {result.slots_at_cuts} slot(s) "
                       "next to a cut repeat a real frame")

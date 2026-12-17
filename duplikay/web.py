@@ -1,4 +1,3 @@
-
 """Optional HTTP API (install with ``pip install "duplikay[web]"``).
 
 Run with ``duplikay-web`` and open http://localhost:7860/docs.
@@ -56,11 +55,13 @@ def _save_upload(file: UploadFile) -> tuple[Path, Path]:
 @app.post("/dedup")
 def dedup(
     file: UploadFile,
-    mode: str = Query("remove", pattern="^(remove|interpolate|blend)$"),
+    mode: str = Query("remove", pattern="^(remove|interpolate|blend|retime)$"),
 ) -> FileResponse:
     """Upload a clip, receive the de-duplicated MP4.
 
     Frame counts are returned in the ``X-Frames-In`` and ``X-Frames-Out`` headers.
+    ``X-Mode``, ``X-Effective-Mode``, ``X-Retimed`` and (on fallback)
+    ``X-Fallback-Reason`` report the requested and actual mode.
     """
     name = Path(file.filename or "upload.mp4").name
     tmp, src = _save_upload(file)
@@ -70,11 +71,21 @@ def dedup(
         shutil.rmtree(tmp, ignore_errors=True)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    headers = {
+        "X-Frames-In": str(result.frames_in),
+        "X-Frames-Out": str(result.frames_out),
+        "X-Mode": result.mode,
+        "X-Effective-Mode": result.effective_mode,
+        "X-Retimed": "true" if result.retimed else "false",
+    }
+    if result.fallback_reason:
+        headers["X-Fallback-Reason"] = result.fallback_reason
+
     return FileResponse(
         result.output_path,
         media_type="video/mp4",
         filename=f"{Path(name).stem}_dedup.mp4",
-        headers={"X-Frames-In": str(result.frames_in), "X-Frames-Out": str(result.frames_out)},
+        headers=headers,
         background=BackgroundTask(shutil.rmtree, tmp, True),
     )
 
@@ -101,4 +112,3 @@ def main() -> None:  # pragma: no cover
     host = os.environ.get("DUPLIKAY_HOST", "127.0.0.1")
     port = int(os.environ.get("DUPLIKAY_PORT", "7860"))
     uvicorn.run(app, host=host, port=port)
-
