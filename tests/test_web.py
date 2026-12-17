@@ -1,3 +1,4 @@
+
 import pytest
 
 from .conftest import requires_ffmpeg
@@ -35,3 +36,19 @@ def test_dedup_roundtrip(dup_clip):
 def test_bad_video_returns_422():
     r = client.post("/dedup", files={"file": ("broken.mp4", b"not a video", "video/mp4")})
     assert r.status_code == 422
+
+
+@requires_ffmpeg
+def test_analyze_endpoint(dup_clip):
+    with dup_clip.open("rb") as fh:
+        r = client.post("/analyze", files={"file": ("dup.mp4", fh, "video/mp4")})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["frames"] == 40 and data["duplicate_count"] == 20
+    assert data["stutter"]["period"] == 2
+    assert data["input_path"] == "dup.mp4"
+
+
+def test_analyze_rejects_unknown_type():
+    r = client.post("/analyze", files={"file": ("notes.txt", b"hello", "text/plain")})
+    assert r.status_code == 400

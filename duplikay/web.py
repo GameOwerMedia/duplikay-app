@@ -1,3 +1,4 @@
+
 """Optional HTTP API (install with ``pip install "duplikay[web]"``).
 
 Run with ``duplikay-web`` and open http://localhost:7860/docs.
@@ -18,6 +19,7 @@ except ModuleNotFoundError as exc:  # pragma: no cover
     raise SystemExit('The web API needs extra packages: pip install "duplikay[web]"') from exc
 
 from . import __version__
+from .analysis import analyze
 from .pipeline import DedupOptions, process_video
 
 ALLOWED_SUFFIXES = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
@@ -31,6 +33,26 @@ def health() -> dict:
     return {"status": "ok", "version": __version__}
 
 
+def _save_upload(file: UploadFile) -> tuple[Path, Path]:
+    """Check the file type, stream the upload into a new temp folder and return (folder, file)."""
+    name = Path(file.filename or "upload.mp4").name
+    if Path(name).suffix.lower() not in ALLOWED_SUFFIXES:
+        raise HTTPException(status_code=400, detail="Unsupported file type")
+    tmp = Path(tempfile.mkdtemp(prefix="duplikay_web_"))
+    src = tmp / f"input{Path(name).suffix.lower()}"
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    written = 0
+    with src.open("wb") as fh:
+        while chunk := file.file.read(1024 * 1024):
+            written += len(chunk)
+            if written > limit:
+                fh.close()
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise HTTPException(status_code=413, detail=f"Upload exceeds {MAX_UPLOAD_MB} MB")
+            fh.write(chunk)
+    return tmp, src
+
+
 @app.post("/dedup")
 def dedup(
     file: UploadFile,
@@ -41,20 +63,7 @@ def dedup(
     Frame counts are returned in the ``X-Frames-In`` and ``X-Frames-Out`` headers.
     """
     name = Path(file.filename or "upload.mp4").name
-    if Path(name).suffix.lower() not in ALLOWED_SUFFIXES:
-        raise HTTPException(status_code=400, detail="Unsupported file type")
-
-    tmp = Path(tempfile.mkdtemp(prefix="duplikay_web_"))
-    src = tmp / f"input{Path(name).suffix.lower()}"
-    limit = MAX_UPLOAD_MB * 1024 * 1024
-    written = 0
-    with src.open("wb") as fh:
-        while chunk := file.file.read(1024 * 1024):
-            written += len(chunk)
-            if written > limit:
-                shutil.rmtree(tmp, ignore_errors=True)
-                raise HTTPException(status_code=413, detail=f"Upload exceeds {MAX_UPLOAD_MB} MB")
-            fh.write(chunk)
+    tmp, src = _save_upload(file)
     try:
         result = process_video(src, tmp / "output.mp4", DedupOptions(mode=mode))
     except Exception as exc:
@@ -70,9 +79,26 @@ def dedup(
     )
 
 
+@app.post("/analyze")
+def analyze_upload(file: UploadFile) -> dict:
+    """Upload a clip, receive a JSON report: duplicate frames, a periodic stutter pattern
+    and scene cuts (0-based frame indices). No video is rendered."""
+    tmp, src = _save_upload(file)
+    try:
+        report = analyze(src, DedupOptions(), workdir=tmp)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    data = report.to_dict()
+    data["input_path"] = Path(file.filename or "upload").name
+    return data
+
+
 def main() -> None:  # pragma: no cover
     import uvicorn
 
     host = os.environ.get("DUPLIKAY_HOST", "127.0.0.1")
     port = int(os.environ.get("DUPLIKAY_PORT", "7860"))
     uvicorn.run(app, host=host, port=port)
+

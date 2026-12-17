@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from duplikay import DedupOptions, process_video
+from duplikay import DedupOptions, analyze, process_video
 from duplikay.fill import cut_guarded_slots, fill_frames, scene_ids
 from duplikay.similarity import scan_frames, sorted_frames
 
@@ -111,3 +111,11 @@ def test_without_cut_detection_blend_mixes_the_scenes(cut_clip, tmp_path):
     assert res.scene_cuts == 0
     means = [_mean(f) for f in _decode(out, tmp_path / "dec")]
     assert DARK_MAX < means[10] < BRIGHT_MIN
+
+
+@requires_ffmpeg
+def test_analyze_reports_the_cut(cut_clip):
+    report = analyze(cut_clip)
+    assert report.frames == 21
+    assert report.duplicates == [10, 12]
+    assert report.cuts == [11]
