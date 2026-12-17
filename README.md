@@ -82,22 +82,23 @@ To see what DupliKay would do without writing a video, add `--analyze-only` (see
 4. **Renumber.** The kept frames are renamed into a gap-free sequence.
 5. **Encode.** `ffmpeg` encodes them with libx264 (CRF 18 by default, `yuv420p`, dimensions padded to even numbers if needed) at the source frame rate.
 
-The output is therefore shorter than the input by exactly the number of removed frames. In this default `remove` mode audio is not copied, because it would no longer be in sync; `interpolate` and `blend` keep it (see below).
+The output is therefore shorter than the input by exactly the number of removed frames. In this default `remove` mode audio is not copied, because it would no longer be in sync; `interpolate`, `blend` and `retime` keep it (see below).
 
 ### Keeping the length: filling the removed slots
 
-By default DupliKay removes the duplicate frames (mode `remove`). With `--mode interpolate` or `--mode blend` the duplicates are still detected the same way, but each removed frame keeps its slot and is replaced by a new frame built from the nearest kept frame before it and the nearest kept frame after it:
+By default DupliKay removes the duplicate frames (mode `remove`). Three length-preserving modes keep the input frame count, frame rate, duration and audio:
 
-- **interpolate** uses ffmpeg's minterpolate with motion-compensated interpolation (mi_mode=mci). For a gap of *g* removed frames it asks for exactly *g* in-between frames, so the count is exact.
-- **blend** puts a linear cross-fade of the two neighbouring kept frames in each slot (Pillow Image.blend).
+- **interpolate** replaces each removed frame in its slot with a motion-interpolated frame built from the nearest kept neighbours before and after it (ffmpeg `minterpolate`, `mi_mode=mci`). For a gap of *g* removed frames it asks for exactly *g* in-between frames, so the count is exact.
+- **blend** puts a linear cross-fade of the two neighbouring kept frames in each removed slot (Pillow `Image.blend`).
+- **retime** targets periodic stutter (such as one repeated frame every 4 frames). When a confident periodic stutter pattern (confidence >= 0.8) is detected, it removes the duplicates within each scene and redistributes the kept frames evenly across that scene's original frame count using ffmpeg `minterpolate` (`mi_mode=mci`), giving a uniform cadence. When no confident periodic pattern is found (confidence < 0.8, irregular duplicates or no duplicates), `retime` falls back explicitly to `interpolate` and records `effective_mode="interpolate"`, `retimed=False`, `stutter_confidence` and `fallback_reason` in the result.
 
-In both modes the output has exactly the same number of frames as the input, at the same frame rate, so the duration stays the same. Duplicates after the last kept frame have no later neighbour; their slots repeat the last kept frame. The mpdecimate pre-pass is skipped in these modes, because it would drop frames before their slots could be filled.
+In all three modes the output has exactly the same number of frames as the input, at the same frame rate, so the duration stays the same. In `interpolate` and `blend`, duplicates after the last kept frame have no later neighbour and repeat the last kept frame. The mpdecimate pre-pass is skipped in all three modes, because it would drop frames before their slots or cadence could be rebuilt.
 
-**Audio.** Because the frame count, frame rate and duration do not change, `interpolate` and `blend` copy every audio stream of the input into the output without re-encoding (`-c:a copy`). The rendered video and the copied audio both start at zero and the video has the input's length, so they stay in sync. Only if the MP4 container cannot hold the source audio codec (for example PCM from a MOV file or Vorbis from a WebM file) is the audio re-encoded to AAC at 192 kbit/s; the result then reports `"audio": "reencoded"` instead of `"copied"`. A clip without audio stays silent (`"none"`). In `remove` mode the output is shorter than the soundtrack, so the audio is dropped (`"dropped"`).
+**Audio.** Because the frame count, frame rate and duration do not change, `interpolate`, `blend` and `retime` copy every audio stream of the input into the output without re-encoding (`-c:a copy`). The rendered video and the copied audio both start at zero and the video has the input's length, so they stay in sync. Only if the MP4 container cannot hold the source audio codec (for example PCM from a MOV file or Vorbis from a WebM file) is the audio re-encoded to AAC at 192 kbit/s; the result then reports `"audio": "reencoded"` instead of `"copied"`. A clip without audio stays silent (`"none"`). In `remove` mode the output is shorter than the soundtrack, so the audio is dropped (`"dropped"`).
 
-**Scene cuts.** A clip with a hard cut must not get a frame that is half the old shot and half the new one. While it looks for duplicates, DupliKay also compares the greyscale histogram (64 bins, on the same downscaled copy used for SSIM) of every frame with the frame decoded before it. A total variation distance of at least `--cut-threshold` (default 0.4, on a scale from 0 = same to 1 = disjoint) marks the first frame of a new scene. On the bundled clips, which have no cuts, the largest distance between neighbouring frames is about 0.05. When the kept frames on both sides of a gap belong to different scenes, nothing is interpolated or blended across the cut: each slot repeats the nearest real frame of its own scene, which in practice is the last frame before the cut, because a duplicate belongs to the scene of the frame it repeats. Such a slot stays a visible repeat, which is the price of never mixing two shots. A duplicate is almost identical to a recent kept frame and a cut is very different from the frame before it, so no frame counts as both; a kept frame is only marked as a cut when it is not a duplicate. `--no-scene-cuts` turns the guard off. The `remove` mode does not need it and does not run it. The result reports `scene_cuts` and `slots_at_cuts`.
+**Scene cuts.** A clip with a hard cut must not get a frame that is half the old shot and half the new one. While it looks for duplicates, DupliKay also compares the greyscale histogram (64 bins, on the same downscaled copy used for SSIM) of every frame with the frame decoded before it. A total variation distance of at least `--cut-threshold` (default 0.4, on a scale from 0 = same to 1 = disjoint) marks the first frame of a new scene. On the bundled clips, which have no cuts, the largest distance between neighbouring frames is about 0.05. When the kept frames on both sides of a gap belong to different scenes, nothing is interpolated or blended across the cut: each slot repeats the nearest real frame of its own scene, which in practice is the last frame before the cut, because a duplicate belongs to the scene of the frame it repeats. Such a slot stays a visible repeat, which is the price of never mixing two shots. A duplicate is almost identical to a recent kept frame and a cut is very different from the frame before it, so no frame counts as both; a kept frame is only marked as a cut when it is not a duplicate. `--no-scene-cuts` turns the guard off. In `retime` mode, each scene between hard cuts is retimed as its own segment with its exact original frame count, so frames are never interpolated across a cut boundary. The `remove` mode does not need cut detection and does not run it. The result reports `scene_cuts` and `slots_at_cuts`.
 
-The default stays `remove`: it is the behaviour of earlier versions, it never invents pixels, and interpolate is several times slower (it runs motion estimation for every gap). Use `interpolate` or `blend` when the clip must keep its original length, for example to stay in sync with audio or with other clips on a timeline.
+The default stays `remove`: it is the behaviour of earlier versions, it never invents pixels, and interpolate is several times slower (it runs motion estimation for every gap). Use `interpolate`, `blend` or `retime` when the clip must keep its original length, for example to stay in sync with audio or with other clips on a timeline; pick `retime` for clips with a regular periodic stutter.
 
 <p align="center"><img src="assets/example-ssim.svg" alt="SSIM of each frame of the example clip to the previous frame; the repeated frames are above 0.99 and are dropped" width="100%"></p>
 <p align="center"><em>Figure: SSIM of each frame of <code>examples/ai_dup_small.mp4</code> to its predecessor. Red bars are the frames DupliKay drops with default settings. Regenerate with <code>python scripts/make_figure.py</code>.</em></p>
@@ -117,9 +118,9 @@ duplikay INPUT [-o OUTPUT] [options]
 | `--ssim-threshold X` | 0.99 | Min SSIM for a pair to count as duplicate. Higher keeps more frames |
 | `--history N` | 2 | Compare with this many previously kept frames |
 | `--no-mpdecimate` | off | Skip ffmpeg's mpdecimate pre-pass |
-| `--mode MODE` | `remove` | `remove`: drop duplicate frames, the output gets shorter and has no audio. `interpolate`: replace each duplicate with a motion-interpolated frame. `blend`: replace each duplicate with a blend of its kept neighbours. `interpolate` and `blend` keep the input frame count, frame rate, duration and audio |
+| `--mode MODE` | `remove` | `remove`: drop duplicate frames, the output gets shorter and has no audio. `interpolate`: replace each duplicate with a motion-interpolated frame. `blend`: replace each duplicate with a blend of its kept neighbours. `retime`: redistribute kept frames evenly per scene when periodic stutter confidence >= 0.8 (falls back to `interpolate` otherwise). `interpolate`, `blend` and `retime` keep the input frame count, frame rate, duration and audio |
 | `--cut-threshold X` | 0.4 | Histogram distance (0 to 1) to the previous frame that marks a hard scene cut. Lower finds more cuts |
-| `--no-scene-cuts` | off | Do not detect scene cuts (`interpolate` and `blend` may then mix two shots) |
+| `--no-scene-cuts` | off | Do not detect scene cuts (`interpolate`, `blend` and `retime` may then mix two shots) |
 | `--analyze-only` | off | Report duplicates, a periodic stutter pattern and scene cuts; write no video |
 | `--crf N` | 18 | x264 quality (lower is better) |
 | `--preset NAME` | medium | x264 speed preset |
@@ -159,6 +160,9 @@ print(result.frames_in, result.frames_out, result.reduction_percent)
 same_length = process_video("clip.mp4", "clip_filled.mp4", DedupOptions(mode="interpolate"))
 print(same_length.frames_in, same_length.frames_out, same_length.audio, same_length.scene_cuts)
 
+retimed = process_video("clip.mp4", "clip_retimed.mp4", DedupOptions(mode="retime"))
+print(retimed.effective_mode, retimed.retimed, retimed.fallback_reason)
+
 report = analyze("clip.mp4")  # no video is written
 print(report.duplicates, report.cuts, report.stutter)
 ```
@@ -171,7 +175,7 @@ duplikay-web            # serves on http://localhost:7860, docs at /docs
 curl -F "file=@clip.mp4" http://localhost:7860/dedup -o clip_dedup.mp4
 ```
 
-`POST /dedup?mode=interpolate` (or `blend`, or `remove`, the default) selects the mode. `POST /dedup` returns the cleaned MP4 with `X-Frames-In` and `X-Frames-Out` headers; `POST /analyze` takes the same upload and returns the `--analyze-only --json` report without rendering. `GET /health` is a liveness probe. The server listens on localhost only unless `DUPLIKAY_HOST` is set, `DUPLIKAY_PORT` changes the port, and uploads are capped at `DUPLIKAY_MAX_UPLOAD_MB` (default 500). It has no authentication; do not expose it to an untrusted network.
+`POST /dedup?mode=retime` (or `interpolate`, `blend`, or `remove`, the default) selects the mode. `POST /dedup` returns the cleaned MP4 with `X-Frames-In`, `X-Frames-Out`, `X-Mode`, `X-Effective-Mode`, `X-Retimed` and (on fallback) `X-Fallback-Reason` headers; `POST /analyze` takes the same upload and returns the `--analyze-only --json` report without rendering. `GET /health` is a liveness probe. The server listens on localhost only unless `DUPLIKAY_HOST` is set, `DUPLIKAY_PORT` changes the port, and uploads are capped at `DUPLIKAY_MAX_UPLOAD_MB` (default 500). It has no authentication; do not expose it to an untrusted network.
 
 ## Evaluation
 
@@ -221,9 +225,9 @@ All three files are made by `python scripts/make_modes.py` (`--only grid slow st
 
 - **Very small or low-contrast motion can be removed.** SSIM is a whole-frame score, so a tiny moving object on a static background, or a slowly scrolling smooth gradient, may score above 0.99. The bundled test pattern loses 50 of 60 frames this way. Use `--no-mpdecimate --ssim-threshold 0.999` for such footage, and check the output.
 - **Timing changes.** In the default `remove` mode, removed frames are not replaced, so the clip gets shorter and repeated frames that were intended (a deliberate hold) are removed too.
-- **Audio is kept only in `interpolate` and `blend`.** `remove` drops it. The copy assumes that the input's audio and video start together; a source whose audio starts with an offset against the video is placed at zero.
+- **Audio is kept only in `interpolate`, `blend` and `retime`.** `remove` drops it. The copy assumes that the input's audio and video start together; a source whose audio starts with an offset against the video is placed at zero.
 - **Cut detection is histogram-based.** A cut between two shots with a very similar brightness and colour distribution can be missed (lower `--cut-threshold`), and a sudden flash can be taken for a cut (raise it). Gradual transitions such as fades and dissolves are not cuts. Next to a detected cut a duplicate stays a repeat of the last frame of its scene.
-- **The stutter report only describes.** It finds a cadence when duplicates sit at fixed positions in a cycle; irregular repeats are listed but not summarised, and the timing of the clip is not changed.
+- **`retime` requires a confident periodic cadence.** It activates only when the detected stutter pattern reaches confidence >= 0.8; clips with irregular repeats or lower confidence fall back explicitly to `interpolate`.
 - **Filled frames are estimates.** `interpolate` can produce warping or ghosting around fast motion, thin lines and scene cuts that were not detected; `blend` shows a double image (cross-fade) wherever the neighbours differ. Neither restores detail that the generator never drew. Filled frames are re-encoded together with the kept ones.
 - **Variable frame rate** sources are rebuilt at their average frame rate.
 - **Disk use:** every frame is stored as PNG during processing (about 3 MB per 1080p frame), so long clips need room in the temp folder (see `--workdir`).
@@ -239,7 +243,7 @@ All three files are made by `python scripts/make_modes.py` (`--only grid slow st
 
 ```sh
 pip install -e ".[dev]"
-pytest              # 73 tests; the pipeline tests need ffmpeg on PATH
+pytest              # 83 tests; the pipeline tests need ffmpeg on PATH
 ruff check .
 ```
 
@@ -248,7 +252,6 @@ ruff check .
 ## Roadmap
 
 - Audio for the `remove` mode (cut or time-stretch the soundtrack to match the removed frames).
-- Retiming of an uneven cadence (periodic stutter) as an alternative to filling.
 - Block-wise similarity to protect small moving objects.
 
 ## Citation
