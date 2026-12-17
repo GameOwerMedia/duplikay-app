@@ -11,11 +11,17 @@ Both work gap by gap: for a run of g removed frames between two kept frames, exa
 g replacement frames are produced, so the output has exactly as many frames as the
 input. Removed frames after the last kept frame have no later neighbour and repeat the
 last kept frame.
+
+Scene cuts: when the kept frames on both sides of a gap belong to different scenes
+(there is a hard cut between them), nothing is interpolated or blended across the cut.
+Each slot repeats the nearest real frame of its own scene instead, so two shots are
+never mixed into one picture.
 """
 
 from __future__ import annotations
 
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
 
 from PIL import Image
@@ -40,6 +46,28 @@ def _gaps(keep: list[bool]) -> list[tuple[int, int]]:
         gaps.append((i, j))
         i = j
     return gaps
+
+
+def scene_ids(n: int, cuts: Iterable[int]) -> list[int]:
+    """Scene number of each of *n* frames; a cut index is the first frame of a new scene."""
+    starts = {c for c in cuts if 0 < c < n}
+    ids = []
+    scene = 0
+    for i in range(n):
+        if i in starts:
+            scene += 1
+        ids.append(scene)
+    return ids
+
+
+def cut_guarded_slots(keep: list[bool], cuts: Iterable[int]) -> list[int]:
+    """Indices of removed frames whose gap spans a scene cut (filled by repeating a frame)."""
+    scene = scene_ids(len(keep), cuts)
+    slots: list[int] = []
+    for start, end in _gaps(keep):
+        if start > 0 and end < len(keep) and scene[start - 1] != scene[end]:
+            slots.extend(range(start, end))
+    return slots
 
 
 def _blend(prev: Path, nxt: Path | None, count: int) -> list[Image.Image]:
@@ -91,11 +119,17 @@ def _interpolate(prev: Path, nxt: Path, count: int, work: Path) -> list[Image.Im
 
 
 def fill_frames(
-    frames: list[Path], dropped: set[Path], mode: str, out_dir: Path, work: Path
+    frames: list[Path],
+    dropped: set[Path],
+    mode: str,
+    out_dir: Path,
+    work: Path,
+    cuts: Iterable[int] = (),
 ) -> list[Path]:
     """Write the output frame sequence o_%06d.png into *out_dir* and return it.
 
-    *frames* are all decoded input frames in order.
+    *frames* are all decoded input frames in order. *cuts* are 0-based indices of
+    frames that start a new scene; gaps across a cut are never interpolated or blended.
     """
     if mode not in FILL_MODES:
         raise ValueError(f"mode must be one of {', '.join(FILL_MODES)}")
@@ -123,14 +157,19 @@ def fill_frames(
         else:
             written.append(None)  # type: ignore[arg-type]
 
+    scene = scene_ids(len(frames), cuts)
     for start, end in _gaps(keep):
         count = end - start
         prev = frames[start - 1]  # the first frame is always kept
         nxt = frames[end] if end < len(frames) else None
-        if nxt is None or mode == "blend":
-            images = _blend(prev, nxt, count)
+        if nxt is not None and scene[start - 1] != scene[end]:
+            # A hard cut lies inside or right after the gap: repeat the nearest real frame
+            # of each slot's own scene instead of mixing two shots.
+            fillers: list = [prev if scene[k] == scene[start - 1] else nxt for k in range(start, end)]
+        elif nxt is None or mode == "blend":
+            fillers = _blend(prev, nxt, count)
         else:
-            images = _interpolate(prev, nxt, count, work)
-        for k, img in enumerate(images):
-            put(img, start + k + 1)
+            fillers = _interpolate(prev, nxt, count, work)
+        for k, item in enumerate(fillers):
+            put(item, start + k + 1)
     return sorted(out_dir.glob("o_*.png"))

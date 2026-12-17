@@ -7,10 +7,10 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .ffmpeg import find_binary, run
-from .fill import FILL_MODES, fill_frames
+from .ffmpeg import FFmpegError, find_binary, run
+from .fill import FILL_MODES, cut_guarded_slots, fill_frames
 from .probe import probe
-from .similarity import find_duplicates, sorted_frames
+from .similarity import DEFAULT_CUT_THRESHOLD, scan_frames, sorted_frames
 
 
 @dataclass
@@ -35,6 +35,10 @@ class DedupOptions:
     shorter); interpolate and blend put a motion-interpolated or blended
     frame in each removed slot, so the output keeps the input frame count,
     frame rate and duration."""
+    scene_cuts: bool = True
+    """Detect hard scene cuts and never interpolate or blend across them."""
+    cut_threshold: float = DEFAULT_CUT_THRESHOLD
+    """Greyscale histogram distance (0..1) to the previous frame that marks a cut."""
 
 
 @dataclass
@@ -49,6 +53,13 @@ class DedupResult:
     duration_out: float
     mode: str = "remove"
     frames_filled: int = 0
+    scene_cuts: int = 0
+    """Number of hard cuts found (interpolate and blend only)."""
+    slots_at_cuts: int = 0
+    """Filled slots next to a cut that repeat a real frame instead of mixing two scenes."""
+    audio: str = "none"
+    """none (no audio in the input), copied, reencoded (copy was not possible in MP4)
+    or dropped (remove mode, the output is shorter than the soundtrack)."""
 
     @property
     def frames_removed(self) -> int:
@@ -93,6 +104,27 @@ def _encode(frames_dir: Path, pattern: str, fps: str, out: Path, opts: DedupOpti
     )
 
 
+def _mux_audio(video: Path, src: Path, out: Path) -> str:
+    """Put the rendered *video* and every audio stream of *src* into *out*.
+
+    The audio is copied bit for bit. Only if the MP4 container cannot hold the source
+    codec (for example PCM or Vorbis) is it re-encoded to AAC. Both streams start at
+    zero and the video keeps the input frame count and rate, so they stay in sync.
+    """
+    base = [
+        find_binary("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-i", str(video), "-i", str(src),
+        "-map", "0:v:0", "-map", "1:a?", "-c:v", "copy",
+    ]
+    tail = ["-movflags", "+faststart", str(out)]
+    try:
+        run([*base, "-c:a", "copy", *tail])
+        return "copied"
+    except FFmpegError:
+        run([*base, "-c:a", "aac", "-b:a", "192k", *tail])
+        return "reencoded"
+
+
 def process_video(
     input_path: str | Path,
     output_path: str | Path | None = None,
@@ -106,9 +138,12 @@ def process_video(
 
     With the default mode="remove" the output keeps the source frame rate
     and resolution, so it is shorter than the input by exactly the removed
-    frames. With mode="interpolate" or mode="blend" each removed frame
-    is replaced in its slot, so the output has the same frame count, frame rate
-    and duration as the input. Audio is not carried over.
+    frames; audio is not carried over because it would no longer line up.
+    With mode="interpolate" or mode="blend" each removed frame is replaced
+    in its slot, so the output has the same frame count, frame rate and
+    duration as the input, and the input's audio is copied without
+    re-encoding. Slots next to a hard scene cut repeat the nearest real
+    frame of their own scene instead of mixing two shots.
     """
     opts = options or DedupOptions()
     src = Path(input_path).resolve()
@@ -139,21 +174,29 @@ def process_video(
             raise RuntimeError(f"No frames could be decoded from {src.name}")
         after_mpdecimate = len(frames)
 
-        dropped = set(
-            find_duplicates(
-                frames,
-                hash_threshold=opts.hash_threshold,
-                ssim_threshold=opts.ssim_threshold,
-                history=opts.history,
-            )
+        scan = scan_frames(
+            frames,
+            hash_threshold=opts.hash_threshold,
+            ssim_threshold=opts.ssim_threshold,
+            history=opts.history,
+            cut_threshold=opts.cut_threshold if (fill and opts.scene_cuts) else 2.0,
         )
+        dropped = {frames[i] for i in scan.dropped}
         kept = [f for f in frames if f not in dropped]
         fps = f"{info.fps.numerator}/{info.fps.denominator}"
+        audio = "dropped" if info.has_audio else "none"
+        guarded: list[int] = []
         if fill:
             out_dir = work / "out"
-            fill_frames(frames, dropped, opts.mode, out_dir, work)
-            _encode(out_dir, "o_%06d.png", fps, out, opts)
+            fill_frames(frames, dropped, opts.mode, out_dir, work, cuts=scan.cuts)
+            guarded = cut_guarded_slots([f not in dropped for f in frames], scan.cuts)
             frames_out = len(list(out_dir.glob("o_*.png")))
+            if info.has_audio:
+                video = work / "video.mp4"
+                _encode(out_dir, "o_%06d.png", fps, video, opts)
+                audio = _mux_audio(video, src, out)
+            else:
+                _encode(out_dir, "o_%06d.png", fps, out, opts)
         else:
             for f in dropped:
                 f.unlink()
@@ -175,6 +218,9 @@ def process_video(
             duration_out=round(frames_out / float(info.fps), 3),
             mode=opts.mode,
             frames_filled=frames_out - len(kept) if fill else 0,
+            scene_cuts=len(scan.cuts),
+            slots_at_cuts=len(guarded),
+            audio=audio,
         )
     finally:
         if not keep_workdir:
