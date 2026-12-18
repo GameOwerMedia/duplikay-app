@@ -238,6 +238,7 @@ All three files are made by `python scripts/make_modes.py` (`--only grid slow st
 - FFmpeg [`mpdecimate`](https://ffmpeg.org/ffmpeg-filters.html#mpdecimate) drops frames that differ little from the previous one; DupliKay uses it as an optional pre-pass.
 - Perceptual hashing with [ImageHash](https://github.com/JohannesBuchner/imagehash) (pHash).
 - SSIM: Z. Wang, A. C. Bovik, H. R. Sheikh, E. P. Simoncelli, ["Image quality assessment: from error visibility to structural similarity"](https://doi.org/10.1109/TIP.2003.819861), IEEE TIP 13(4), 2004; implementation from [scikit-image](https://scikit-image.org/docs/stable/api/skimage.metrics.html#skimage.metrics.structural_similarity).
+- [happy-wan-smooth](https://github.com/robbercat-dev/happy-wan-smooth) (MIT), a Machine Cinema community repository that inspired some of the later updates.
 
 ## Development
 
